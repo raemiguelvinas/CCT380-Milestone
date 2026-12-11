@@ -40,8 +40,16 @@ public class PlayerMovementInput : MonoBehaviour
     [SerializeField] private MovementConfig movement; // running and jumping and air dash and look and landing and wall jump
     [SerializeField] private GrappleConfig grapple; // grapple and momentum and wavejump
     [SerializeField] private SwingConfig swing; // the right click swing
+    [SerializeField] private PlayerHitConfig hitConfig; // knockback and stun and immunity when an enemy hits you
     [SerializeField] private string wallSlideParam = "WallSlide"; // animator int where 0 is none and 1 is wall ahead and 2 is wall on the left and 3 is wall on the right and skipped if missing
     [SerializeField] private string wallJumpState = "Wall Jump"; // animator state played on a wall jump
+    [SerializeField] private string enemyPullAttackState = "Enemy Pull Attack"; // animator state played as a pulled enemy reaches you and skipped if the state doesn't exist
+    [SerializeField] private string enemyBoostAttackTrigger = "EnemyBoostAttack"; // played when you boost into an enemy and skipped if the parameter doesn't exist
+    [SerializeField] private string stunFallTrigger = "StunFall"; // fired when a hit throws you and again if you leave the ground while still stunned and skipped if the parameter doesn't exist
+    [SerializeField] private string stunGetUpTrigger = "StunGetUp"; // fired when a stunned player touches down and skipped if the parameter doesn't exist
+    [SerializeField] private string stunnedBool = "Stunned"; // true from the hit until control comes back and skipped if the parameter doesn't exist
+    [SerializeField] private string enemyPullWindupBool = "EnemyPullWindup"; // true from when an enemy is grabbed until it reaches you or is let go and skipped if the parameter doesn't exist
+
 
     [Header("Event Channels (all optional)")]
     [SerializeField] private GameEvent onGrappleFired; // click and the cast begins
@@ -61,6 +69,13 @@ public class PlayerMovementInput : MonoBehaviour
     [SerializeField] private PointNormalGameEvent onWallBounce; // a wall jump that carried boost speed so the wavejump effects turned to the wall
     [SerializeField] private PointNormalGameEvent onWallSlideStart; // contact point and wall normal when a slide begins
     [SerializeField] private GameEvent onWallSlideEnd;
+    [SerializeField] private Vector3GameEvent onGrappleBlocked; // a cast landed on a surface that can't be grappled and it carries the point so enemies out of sight can be distracted
+    [SerializeField] private GameEvent onEnemyKilled; // an enemy was taken out by a grapple
+    [SerializeField] private GameEvent onPlayerHit; // an enemy hit you and the flash and sounds can listen
+    [SerializeField] private PointNormalGameEvent onPlayerHitPoint; // the same moment but it carries where you were and the direction you were thrown so a particle prefab can be spawned there
+    [SerializeField] private GameEvent onEnemyPullStart; // an enemy was grabbed and is about to be dragged in and it is raised just before the grapple hit event
+    [SerializeField] private PointNormalGameEvent onEnemyPullHit; // the pulled enemy reached you and the strike lands and it carries the enemy's position and a direction facing you so an effect can be spawned there
+
 
     public Vector2 MoveInput { get; private set; }
 
@@ -88,7 +103,8 @@ public class PlayerMovementInput : MonoBehaviour
     private bool dashKeepsMomentum; // this dash is adding to your momentum so it skips the burst and cuts straight to the new speed
     private float dashBonusLeft; // how much of the dash's added speed is still bleeding back off
 
-    private enum HookState { None, Casting, Pulling }
+    private enum HookState { None, Casting, Pulling, PullingEnemy }
+    private enum HookKind { Normal, EnemyPull, EnemyTowards }
     private HookState hookState = HookState.None;
     private float hookTimer;
     private float hookCooldownTimer;
@@ -96,12 +112,28 @@ public class PlayerMovementInput : MonoBehaviour
     private Vector3 hookPoint; // world point the ray hit
     private Vector3 hookDir; // world direction of the pull locked at pull start
     private Vector3 hookAimDir; // direction of the crosshair ray at the moment you cast
+    private EnemyAI hookEnemy; // the enemy the current cast hit if it hit one
+    private HookKind hookKind; // whether the cast hit a normal point or an enemy and which kind
     private Vector3 boost; // carried horizontal momentum from grapple pulls and added on top of input movement
     private float jumpBufferTimer;
     private float groundedTime; // seconds continuously grounded and 0 while airborne
     private bool wasGrounded;
     private int landLayerIndex = -1;
     private bool hasLandTrigger;
+    private bool hasEnemyPullAttackState;
+    private bool pullAttackStarted; // the swing only starts once for each pull
+    private bool hasEnemyBoostAttackTrigger;
+    private bool hasEnemyPullWindupBool;
+    private bool hasStunFallTrigger;
+    private bool hasStunGetUpTrigger;
+    private bool hasStunnedBool;
+    private bool stunned; // from the hit until the stun runs out
+    private bool stunFalling; // true while stunned and in the air and the stun timer is paused
+    private float stunTimer; // seconds of stun left and it only counts down while on the ground
+    private float hitImmuneUntil = -10f; // time until which hits are ignored after a stun
+    private Vector3 knockVelocity; // the horizontal throw from the hit
+
+
 
     // fired once on touchdown with the fall speed in meters per second
     // handy for vfx and camera shake and audio later
@@ -132,6 +164,20 @@ public class PlayerMovementInput : MonoBehaviour
         get
         {
             return lastHitNormal;
+        }
+    }
+
+    // where the dragged enemy is right now and the rope follows it
+    // with no enemy it is where the cast landed
+    public Vector3 PulledEnemyPoint
+    {
+        get
+        {
+            if (hookEnemy != null)
+            {
+                return hookEnemy.GrapplePoint;
+            }
+            return lastRayEnd;
         }
     }
 
@@ -171,6 +217,15 @@ public class PlayerMovementInput : MonoBehaviour
         }
     }
 
+    // true from the hit until the stun ends
+    public bool IsStunned
+    {
+        get
+        {
+            return stunned;
+        }
+    }
+
     public bool IsWallSliding
     {
         get
@@ -205,6 +260,9 @@ public class PlayerMovementInput : MonoBehaviour
     }
 
     private float lastWallJumpTime = -10f; // for wall jump fatigue and the push's ease in
+    private float wallJumpFatigue = 1f; // height multiplier for the next wall jump and it drops with every one in a row
+    private float wallTouchTime; // seconds continuously touching a wall and 0 when not touching one and the wall bounce effects use it like the grounded time
+
     private Vector3 wallPush; // the push off a wall and its own momentum that boost braking and steering can't touch
     private bool wallSliding;
     private Vector3 wallSlideNormal;
@@ -318,6 +376,12 @@ public class PlayerMovementInput : MonoBehaviour
             swing = ScriptableObject.CreateInstance<SwingConfig>();
         }
 
+        if (hitConfig == null)
+        {
+            Debug.LogError($"{name}: No PlayerHitConfig assigned. Using defaults... assign one in the inspector.", this);
+            hitConfig = ScriptableObject.CreateInstance<PlayerHitConfig>();
+        }
+
         grappleCharges = grapple.airUses;
         swingEnergy = 1f;
 
@@ -328,6 +392,13 @@ public class PlayerMovementInput : MonoBehaviour
         hasSwingEndTrigger = hasParameter(swingEndTrigger, AnimatorControllerParameterType.Trigger);
         hasSwingInterruptTrigger = hasParameter(swingInterruptTrigger, AnimatorControllerParameterType.Trigger);
         hasWallSlideParam = hasParameter(wallSlideParam, AnimatorControllerParameterType.Int);
+        hasEnemyPullAttackState = animator.HasState(0, Animator.StringToHash(enemyPullAttackState));
+        hasEnemyBoostAttackTrigger = hasParameter(enemyBoostAttackTrigger, AnimatorControllerParameterType.Trigger);
+        hasEnemyPullWindupBool = hasParameter(enemyPullWindupBool, AnimatorControllerParameterType.Bool);
+        hasStunFallTrigger = hasParameter(stunFallTrigger, AnimatorControllerParameterType.Trigger);
+        hasStunGetUpTrigger = hasParameter(stunGetUpTrigger, AnimatorControllerParameterType.Trigger);
+        hasStunnedBool = hasParameter(stunnedBool, AnimatorControllerParameterType.Bool);
+
 
         if (inputActions == null)
         {
@@ -465,6 +536,7 @@ public class PlayerMovementInput : MonoBehaviour
 
             // landing clears wall jump fatigue
             lastWallJumpTime = -10f;
+            wallJumpFatigue = 1f;
             wallPush = Vector3.zero;
         }
         else
@@ -472,7 +544,11 @@ public class PlayerMovementInput : MonoBehaviour
             groundedTime = 0f;
         }
 
-        // standing on something refills the grapple and the swing
+        // how long you've been touching a wall for the wall bounce window
+        updateWallTouch(grounded);
+
+        
+// standing on something refills the grapple and the swing
         if (grounded && !isSwinging)
         {
             refillResources(Time.deltaTime);
@@ -486,6 +562,12 @@ public class PlayerMovementInput : MonoBehaviour
             handleLanded(-verticalVelocity);
         }
         wasGrounded = grounded;
+
+        // stunned means no control and the knockback carries you until you land and the stun runs out
+        if (updateStun(grounded))
+        {
+            return;
+        }
 
         // jump buffer remembers a press for a moment so jumping right as you land isn't frame perfect
         jumpBufferTimer -= Time.deltaTime;
@@ -722,6 +804,10 @@ public class PlayerMovementInput : MonoBehaviour
                     hookFaceDir = hookAimDir;
                 }
             }
+            else if (hookState == HookState.PullingEnemy && hookEnemy != null)
+            {
+                hookFaceDir = (hookEnemy.GrapplePoint - charController.bounds.center).normalized;
+            }
 
             if (hookFaceDir.sqrMagnitude > 0.0001f)
             {
@@ -729,7 +815,7 @@ public class PlayerMovementInput : MonoBehaviour
 
                 // snap round fast during the short cast
                 float faceTurnSpeed = grapple.turnSpeed;
-                if (hookState == HookState.Casting)
+                if (hookState == HookState.Casting || hookState == HookState.PullingEnemy)
                 {
                     faceTurnSpeed = grapple.castTurnSpeed;
                 }
@@ -848,9 +934,9 @@ public class PlayerMovementInput : MonoBehaviour
         }
         else
         {
-            if (hookState == HookState.Casting)
+            if (hookState == HookState.Casting || hookState == HookState.PullingEnemy)
             {
-                // gravity stalled while the hook is being cast
+                // gravity stalled while the hook is being cast or an enemy is being pulled in
                 verticalVelocity = 0f;
                 horizontal *= grapple.castMoveMultiplier;
             }
@@ -1172,6 +1258,9 @@ public class PlayerMovementInput : MonoBehaviour
         }
         jumpBufferTimer = 0f;
 
+        // remembered before the pull ends because jumping straight out of a pull counts for the wall bounce effects like it does for a wavejump
+        bool fromPull = hookState == HookState.Pulling;
+
         // jumping out of a grapple pull ends it first
         // that stores the pull's speed as momentum and leaves vertical velocity as the upward speed the boost had
         if (hookState == HookState.Pulling)
@@ -1195,16 +1284,30 @@ public class PlayerMovementInput : MonoBehaviour
         }
 
         // fatigue lowers the jump height but not the push
-        // it recovers over the fatigue time and landing clears it
-        // recovered goes from 0 right after a wall jump to 1 when fully rested
+        // it stacks so every wall jump in a row is lower than the last and landing clears it
+        // recovered goes from 0 right after a wall jump to 1 once the fatigue time has passed
         float recovered = Mathf.Clamp01((Time.time - lastWallJumpTime) / Mathf.Max(movement.wallJump.fatigueTime, 0.0001f));
-        float heightMult = Mathf.Lerp(movement.wallJump.fatigueMultiplier, 1f, recovered);
+
+        // the fatigue left from the last jump slides back toward 1 as it wears off and that is this jump's height multiplier
+        float heightMult = Mathf.Lerp(wallJumpFatigue, 1f, recovered);
+
+        // this jump adds to the fatigue by multiplying it again
+        // with a multiplier of seven tenths the heights go full then seven tenths then about half then about a third
+        wallJumpFatigue = heightMult * movement.wallJump.fatigueMultiplier;
         lastWallJumpTime = Time.time;
+
+        // lift is how much of the jump is left after fatigue
+        // inverse lerp makes it 0 at the cutoff and 1 with no fatigue so the jump fades out instead of stopping suddenly
+        // at 0 there is no kick at all and the vertical speed is left exactly as it was
+        float lift = Mathf.InverseLerp(movement.wallJump.noLiftBelow, 1f, heightMult);
+        bool hasLift = lift > 0f;
 
         // keep the momentum you had along the wall because the part driving you into it is lost
         // add a little sideways from your input and push off the wall
         // the push isn't part of your boost so braking and steering can't touch it
         // project on plane keeps only the part of a vector that lies flat along the wall
+        // the speed you arrived with is remembered first because the wall bounce effects check it
+        float arrivedSpeed = boost.magnitude;
         Vector3 along = Vector3.ProjectOnPlane(boost, wallNormal);
         Vector3 sideways = Vector3.zero;
         if (hasInput)
@@ -1222,22 +1325,26 @@ public class PlayerMovementInput : MonoBehaviour
         boost = along;
         wallPush = Vector3.ClampMagnitude(sideways + wallNormal * push, movement.wallJump.maxSpeed);
 
-        // vertical is a fixed kick plus part of any upward speed a grapple boost left you with
-        // that's a wavebounce and it's how you go up a wall and fatigue scales both
-        // same rules as a wavejump so the boost has to count and what it adds has to beat the min wavejump speed
-        // it's the amount actually carried that's checked and not just the speed you arrived with
-        // so a fatigued or weak wall jump gets neither the bonus nor the effect
+        // vertical is a fixed kick plus part of any upward speed a grapple boost left you with and fatigue scales both
+        // with no lift left this is skipped completely so a fall isn't reset or slowed
         float arrivedUp = Mathf.Max(0f, verticalVelocity);
-        float carried = arrivedUp * movement.wallJump.bounceCarry * heightMult;
-        bool bounce = grapple.keepMomentum && Time.time - lastBoostUpTime <= movement.wallJump.bounceWindow && carried > grapple.minWavejumpSpeed;
-
-        // launch speed from height is the square root of height times negative 2 times gravity
-        float kick = Mathf.Sqrt(movement.wallJump.jumpHeight * heightMult * -2f * movement.gravity);
-        verticalVelocity = kick;
-        if (bounce)
+        float carried = arrivedUp * movement.wallJump.bounceCarry * lift;
+        bool carriesUp = hasLift && grapple.keepMomentum && Time.time - lastBoostUpTime <= movement.wallJump.bounceWindow && carried > grapple.minWavejumpSpeed;
+        if (hasLift)
         {
-            verticalVelocity += carried;
+            // launch speed from height is the square root of height times negative 2 times gravity
+            float kick = Mathf.Sqrt(movement.wallJump.jumpHeight * lift * -2f * movement.gravity);
+            verticalVelocity = kick;
+            if (carriesUp)
+            {
+                verticalVelocity += carried;
+            }
         }
+
+        // the wall bounce effects use the same rules as a normal wavejump
+        // enough momentum on arrival and either jumping straight out of a pull or within the wavejump window of reaching the wall
+        // the window is the wall version of landing just before the jump and fatigue doesn't matter
+        bool bounce = grapple.keepMomentum && arrivedSpeed > grapple.minWavejumpSpeed && (fromPull || wallTouchTime <= grapple.wavejumpWindow);
 
         if (isDashing)
         {
@@ -1514,6 +1621,356 @@ public class PlayerMovementInput : MonoBehaviour
         return false;
     }
 
+    // pulling an enemy in
+    private void updateEnemyPull()
+    {
+        hookTimer -= Time.deltaTime;
+        if (hookEnemy == null || hookEnemy.IsDead)
+        {
+            endHook(false);
+            return;
+        }
+
+        float distanceLeft = hookEnemy.pullToward(charController.bounds.center, grapple.enemy.pullSpeed, Time.deltaTime);
+
+        // the swing starts early so the blow lands as the enemy arrives
+        // the time left is the distance still to cover before the takedown divided by the pull speed
+        float timeLeft = Mathf.Max(distanceLeft - grapple.enemy.killDistance, 0f) / Mathf.Max(grapple.enemy.pullSpeed, 0.01f);
+        if (!pullAttackStarted && timeLeft <= grapple.enemy.attackImpactTime)
+        {
+            // a short pull doesn't leave time for the whole lead up so skip the part there's no time for
+            startPullAttack(grapple.enemy.attackImpactTime - timeLeft);
+        }
+
+        if (distanceLeft <= grapple.enemy.killDistance)
+        {
+            // it reached you so it's taken out
+            // the point is the middle of the enemy and the direction points from it toward you
+            // so a spawned effect faces the player and a sound or a hit stop can listen to the same event
+            if (onEnemyPullHit != null)
+            {
+                Vector3 enemyPoint = hookEnemy.GrapplePoint;
+                Vector3 toPlayer = (charController.bounds.center - enemyPoint).normalized;
+                onEnemyPullHit.raise(enemyPoint, toPlayer);
+            }
+            killHookEnemy();
+            endHook(false);
+        }
+        else if (hookTimer <= 0f)
+        {
+            // took too long so let it go and ending the hook frees it
+            endHook(false);
+        }
+    }
+
+    // skip is how many seconds into the swing to begin
+    private void startPullAttack(float skip)
+    {
+        pullAttackStarted = true;
+        if (!hasEnemyPullAttackState)
+        {
+            return;
+        }
+
+        // the windup has to be switched off or it takes over from the swing again
+        if (hasEnemyPullWindupBool)
+        {
+            animator.SetBool(enemyPullWindupBool, false);
+        }
+        animator.CrossFadeInFixedTime(enemyPullAttackState, grapple.enemy.attackBlendTime, 0, skip);
+    }
+
+    private void killHookEnemy()
+    {
+        hookEnemy.kill();
+        if (onEnemyKilled != null)
+        {
+            onEnemyKilled.raise();
+        }
+    }
+
+    // boosting into an enemy takes it out and you bounce off it
+    private void killEnemyWithBoost()
+    {
+        if (hasEnemyBoostAttackTrigger)
+        {
+            animator.SetTrigger(enemyBoostAttackTrigger);
+        }
+        killHookEnemy();
+
+        // ending the pull hands over the boost momentum like normal and then the bounce is added on top
+        endHook(false);
+        applyWavebounce();
+    }
+
+    // the same as a wavejump but done for you
+    private void applyWavebounce()
+    {
+        if (grapple.keepMomentum)
+        {
+            boost = Vector3.ClampMagnitude(boost * grapple.wavejumpSpeedMultiplier, grapple.maxMomentum);
+        }
+
+        // launch speed from height is the square root of height times negative 2 times gravity
+        // gravity is negative so the negative 2 keeps the number under the root positive
+        float height = movement.jumpHeight * grapple.wavejumpHeightMultiplier * grapple.enemy.bounceHeightMultiplier;
+        float bounceSpeed = Mathf.Sqrt(height * -2f * movement.gravity);
+
+        // keep the upward speed the boost already had if it was more than the bounce
+        verticalVelocity = Mathf.Max(verticalVelocity, bounceSpeed);
+
+        if (onWavejump != null)
+        {
+            onWavejump.raise();
+        }
+
+        // fast enough so play one of the wavejump anims at random instead of the normal jump
+        string jumpState = "Jump";
+        if (boost.magnitude >= grapple.waveJumpAnimMinSpeed && grapple.waveJumpStates != null && grapple.waveJumpStates.Length > 0)
+        {
+            jumpState = grapple.waveJumpStates[Random.Range(0, grapple.waveJumpStates.Length)];
+        }
+        animator.ResetTrigger(jumpTrigger);
+        animator.CrossFadeInFixedTime(jumpState, grapple.waveJumpCrossfade, 0);
+    }
+
+    // an enemy the grapple can grab and its tag says whether it gets pulled to you or you boost at it
+    private EnemyAI getGrappleEnemy(Collider c, out HookKind kind)
+    {
+        kind = HookKind.Normal;
+        if (!string.IsNullOrEmpty(grapple.enemy.pullTag) && c.CompareTag(grapple.enemy.pullTag))
+        {
+            kind = HookKind.EnemyPull;
+        }
+        else if (!string.IsNullOrEmpty(grapple.enemy.towardsTag) && c.CompareTag(grapple.enemy.towardsTag))
+        {
+            kind = HookKind.EnemyTowards;
+        }
+        else
+        {
+            return null;
+        }
+
+        EnemyAI found = c.GetComponentInParent<EnemyAI>();
+        if (found == null || found.IsDead)
+        {
+            return null;
+        }
+
+        // an enemy you boost at can only be taken out before it has spotted you
+        // so once it's alerted it isn't a target at all and the crosshair doesn't light up for it
+        if (kind == HookKind.EnemyTowards && !found.IsUnaware)
+        {
+            return null;
+        }
+        return found;
+    }
+
+    // being hit
+
+    // an enemy hit lands and this gives back false if it was ignored because you're already stunned or still immune after a stun
+    // the hit cancels whatever you were doing and throws you away from where it came from and a bit up
+    public bool takeHit(Vector3 sourcePoint)
+    {
+        if (stunned || Time.time < hitImmuneUntil)
+        {
+            return false;
+        }
+
+        // drop whatever was going on without keeping any of its speed
+        if (isSwinging)
+        {
+            endSwing(true);
+        }
+
+        if (hookState != HookState.None)
+        {
+            endHook(false);
+        }
+
+        isDashing = false;
+        dashBonusLeft = 0f;
+        boost = Vector3.zero;
+        wallPush = Vector3.zero;
+        wallJumpFaceTimer = 0f;
+        jumpBufferTimer = 0f;
+        endWallSlide();
+        resetActionTriggers();
+
+        // the direction from the source to you flattened so the throw along the ground and the throw up are two separate numbers
+        // subtracting the source from your position makes it point away from the source
+        Vector3 away = charController.bounds.center - sourcePoint;
+        away.y = 0f;
+        if (away.sqrMagnitude < 0.0001f)
+        {
+            // right on top of the source so fall back to the opposite of the way you're facing
+            away = -transform.forward;
+            away.y = 0f;
+        }
+        away.Normalize();
+
+        knockVelocity = away * hitConfig.knockbackSpeed;
+        verticalVelocity = hitConfig.knockbackUpSpeed;
+        stunned = true;
+        stunFalling = true;
+        stunTimer = hitConfig.stunTime;
+        realigning = false;
+
+        if (hitConfig.faceAttacker)
+        {
+            // face the source so the stun fall throws you backward away from it
+            transform.rotation = Quaternion.LookRotation(-away) * Quaternion.Euler(0f, hitConfig.facingYawOffset, 0f);
+        }
+        else
+        {
+            // a swing or a dash can leave the body tilted so stand it upright and keep the way it's turned
+            transform.rotation = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
+        }
+
+        if (hasStunnedBool)
+        {
+            animator.SetBool(stunnedBool, true);
+        }
+
+        if (hasStunGetUpTrigger)
+        {
+            animator.ResetTrigger(stunGetUpTrigger);
+        }
+
+        if (hasStunFallTrigger)
+        {
+            animator.SetTrigger(stunFallTrigger);
+        }
+
+        if (onPlayerHitPoint != null)
+        {
+            // the direction you were thrown including the up part so a particle prefab can face along it
+            Vector3 thrown = new Vector3(knockVelocity.x, verticalVelocity, knockVelocity.z).normalized;
+            onPlayerHitPoint.raise(charController.bounds.center, thrown);
+        }
+
+        if (onPlayerHit != null)
+        {
+            onPlayerHit.raise();
+        }
+        return true;
+    }
+
+    // runs instead of normal movement while stunned and gives back true if it moved you
+    // in the air the knockback keeps going and gravity pulls you down and the stun timer waits
+    // on the ground the knockback slides to a stop and the timer counts down and when it runs out you get control back
+    private bool updateStun(bool grounded)
+    {
+        if (!stunned)
+        {
+            return false;
+        }
+
+        float dt = Time.deltaTime;
+
+        // standing on something and not rising counts as landed
+        // the rise check ignores the stale grounded flag on the first frame after a hit that threw you up
+        bool onGround = grounded && verticalVelocity <= 0f;
+
+        if (onGround && stunFalling)
+        {
+            // touched down so the timer starts and the get up animation plays
+            stunFalling = false;
+            stunTimer = hitConfig.stunTime;
+            if (hasStunGetUpTrigger)
+            {
+                animator.SetTrigger(stunGetUpTrigger);
+            }
+        }
+        else if (!onGround && !stunFalling)
+        {
+            // left the ground again while still stunned like sliding off an edge
+            stunFalling = true;
+            if (hasStunFallTrigger)
+            {
+                animator.SetTrigger(stunFallTrigger);
+            }
+        }
+
+        if (onGround)
+        {
+            // keeps is grounded reliable
+            verticalVelocity = -2f;
+
+            // move towards moves the throw toward zero by at most friction times dt each frame
+            knockVelocity = Vector3.MoveTowards(knockVelocity, Vector3.zero, hitConfig.groundFriction * dt);
+
+            stunTimer -= dt;
+            if (stunTimer <= 0f)
+            {
+                endStun();
+            }
+        }
+        else
+        {
+            // gravity is negative so adding it times dt pulls the vertical speed downward
+            verticalVelocity += movement.gravity * dt;
+        }
+
+        // velocity is distance per second so times dt is the distance to move this frame
+        charController.Move((knockVelocity + Vector3.up * verticalVelocity) * dt);
+
+        animator.SetBool(groundedParam, grounded);
+        animator.SetFloat(moveXParam, 0f, movement.dampTime, dt);
+        animator.SetFloat(moveYParam, 0f, movement.dampTime, dt);
+        return true;
+    }
+
+    private void endStun()
+    {
+        stunned = false;
+        stunFalling = false;
+        knockVelocity = Vector3.zero;
+        hitImmuneUntil = Time.time + hitConfig.immunityTime;
+
+        // turn smoothly back toward the camera
+        realigning = true;
+
+        if (hasStunnedBool)
+        {
+            animator.SetBool(stunnedBool, false);
+        }
+    }
+
+    // clears any action triggers that were waiting so they can't fire the moment the stun is over
+    private void resetActionTriggers()
+    {
+        animator.ResetTrigger(jumpTrigger);
+        animator.ResetTrigger(dashTrigger);
+        animator.ResetTrigger(hookCastTrigger);
+        animator.ResetTrigger(hookPullTrigger);
+
+        if (hasLandTrigger)
+        {
+            animator.ResetTrigger(landTrigger);
+        }
+
+        if (hasSwingStartTrigger)
+        {
+            animator.ResetTrigger(swingStartTrigger);
+        }
+
+        if (hasSwingEndTrigger)
+        {
+            animator.ResetTrigger(swingEndTrigger);
+        }
+
+        if (hasSwingInterruptTrigger)
+        {
+            animator.ResetTrigger(swingInterruptTrigger);
+        }
+
+        if (hasEnemyBoostAttackTrigger)
+        {
+            animator.ResetTrigger(enemyBoostAttackTrigger);
+        }
+    }
+
     // resources and aim helpers
 
     private void refillResources(float dt)
@@ -1617,7 +2074,11 @@ public class PlayerMovementInput : MonoBehaviour
             }
 
             // the first thing in the way decides like a real cast
-            return h.collider.CompareTag(grapple.hookableTag);
+            if (h.collider.CompareTag(grapple.hookableTag))
+            {
+                return true;
+            }
+            return getGrappleEnemy(h.collider, out HookKind ignoredKind) != null;
         }
         return false;
     }
@@ -1699,7 +2160,8 @@ public class PlayerMovementInput : MonoBehaviour
             animator.SetLayerWeight(landLayerIndex, Mathf.Lerp(movement.minLandWeight, 1f, impact));
         }
 
-        if (hasLandTrigger)
+        // the stun get up animation plays instead of the normal landing
+        if (hasLandTrigger && !stunned)
         {
             animator.SetTrigger(landTrigger);
         }
@@ -1758,12 +2220,46 @@ public class PlayerMovementInput : MonoBehaviour
                 hookTimer -= Time.deltaTime;
                 if (hookTimer <= 0f)
                 {
-                    if (hookHit)
+                    if (hookHit && hookKind == HookKind.EnemyPull && hookEnemy != null && !hookEnemy.IsDead)
+                    {
+                        // pulling an enemy in doesn't move you and it doesn't cost a use
+                        // the enemy goes helpless and gets dragged to you
+                        hookState = HookState.PullingEnemy;
+                        hookTimer = grapple.enemy.pullTimeout;
+                        pullAttackStarted = false;
+                        hookEnemy.grabbed();
+
+                        // the attack windup plays while it is dragged in
+                        if (hasEnemyPullWindupBool)
+                        {
+                            animator.SetBool(enemyPullWindupBool, true);
+                        }
+
+                        // this goes out before the grapple hit event so the camera and the rope know that hit is an enemy pull
+                        if (onEnemyPullStart != null)
+                        {
+                            onEnemyPullStart.raise();
+                        }
+                        if (onGrappleHit != null)
+                        {
+                            onGrappleHit.raise();
+                        }
+                    }
+                    else if (hookHit)
                     {
                         // aim from where the player is now because they may have drifted during the cast
                         hookDir = (hookPoint - charController.bounds.center).normalized;
                         hookState = HookState.Pulling;
                         hookTimer = grapple.pullDuration;
+
+                        // boosting at an enemy keeps going at full speed until it arrives
+                        // the time is the normal pull time plus how long the distance takes at full speed
+                        if (hookKind == HookKind.EnemyTowards && hookEnemy != null && !hookEnemy.IsDead)
+                        {
+                            hookPoint = hookEnemy.GrapplePoint;
+                            hookDir = (hookPoint - charController.bounds.center).normalized;
+                            hookTimer = grapple.pullDuration + Vector3.Distance(charController.bounds.center, hookPoint) / Mathf.Max(grapple.pullSpeed, 0.01f);
+                        }
 
                         // the boost is what costs a use and a miss is free
                         setGrappleCharges(grappleCharges - 1);
@@ -1784,6 +2280,12 @@ public class PlayerMovementInput : MonoBehaviour
                             onGrappleMiss.raise();
                         }
 
+                        // landing on a surface that can't be grappled makes a noise that enemies out of sight can notice
+                        if (lastResult == CastResult.Blocked && onGrappleBlocked != null)
+                        {
+                            onGrappleBlocked.raise(lastHitPoint);
+                        }
+
                         // missed so just resume normal gravity
                         endHook();
                     }
@@ -1792,11 +2294,36 @@ public class PlayerMovementInput : MonoBehaviour
 
             case HookState.Pulling:
                 hookTimer -= Time.deltaTime;
+
+                // when boosting at an enemy keep aiming at where it is now because it moves
+                bool boostingAtEnemy = hookKind == HookKind.EnemyTowards && hookEnemy != null && !hookEnemy.IsDead;
+                if (boostingAtEnemy)
+                {
+                    hookPoint = hookEnemy.GrapplePoint;
+                    hookDir = (hookPoint - charController.bounds.center).normalized;
+                }
+
                 float dist = Vector3.Distance(charController.bounds.center, hookPoint);
-                if (hookTimer <= 0f || dist <= grapple.stopDistance)
+                if (boostingAtEnemy && dist <= grapple.enemy.killDistance)
+                {
+                    if (hookEnemy.IsUnaware)
+                    {
+                        killEnemyWithBoost();
+                    }
+                    else
+                    {
+                        // it spotted you on the way in so there's no kill and the boost just ends
+                        endHook();
+                    }
+                }
+                else if (hookTimer <= 0f || (dist <= grapple.stopDistance && !boostingAtEnemy))
                 {
                     endHook();
                 }
+                break;
+
+            case HookState.PullingEnemy:
+                updateEnemyPull();
                 break;
         }
     }
@@ -1808,6 +2335,18 @@ public class PlayerMovementInput : MonoBehaviour
     private void endHook(bool landIfGrounded = true)
     {
         bool wasPulling = hookState == HookState.Pulling;
+
+        // however the hook ends the windup stops and the attack trigger takes over if the enemy arrived
+        if (hasEnemyPullWindupBool)
+        {
+            animator.SetBool(enemyPullWindupBool, false);
+        }
+
+        // letting go while pulling an enemy frees it again
+        if (hookState == HookState.PullingEnemy && hookEnemy != null && !hookEnemy.IsDead)
+        {
+            hookEnemy.released();
+        }
 
         // keep the vertical part of the pull so you arc off the end instead of stopping dead
         // and optionally keep the horizontal part as carried momentum
@@ -1839,6 +2378,9 @@ public class PlayerMovementInput : MonoBehaviour
             handleLanded(Mathf.Max(-verticalVelocity, movement.minLandSpeed));
         }
 
+        hookEnemy = null;
+        hookKind = HookKind.Normal;
+
         if (onGrappleEnded != null)
         {
             onGrappleEnded.raise();
@@ -1851,6 +2393,8 @@ public class PlayerMovementInput : MonoBehaviour
     private bool tryFindHook(out Vector3 point)
     {
         point = default;
+        hookEnemy = null;
+        hookKind = HookKind.Normal;
 
         Ray ray;
         Camera cam = getAimCamera();
@@ -1906,6 +2450,24 @@ public class PlayerMovementInput : MonoBehaviour
                     Debug.Log($"[Grapple] HIT!! hookable: '{h.collider.name}' at {h.distance:F1}m", h.collider.gameObject);
                 }
                 point = hitPoint;
+                return true;
+            }
+
+            // enemies can be grappled too and their tag says how
+            EnemyAI enemy = getGrappleEnemy(h.collider, out HookKind enemyKind);
+            if (enemy != null)
+            {
+                lastResult = CastResult.Hookable;
+                if (logHookResults)
+                {
+                    Debug.Log($"[Grapple] HIT enemy: '{h.collider.name}' ({enemyKind}) at {h.distance:F1}m", h.collider.gameObject);
+                }
+                hookEnemy = enemy;
+                hookKind = enemyKind;
+                point = hitPoint;
+
+                // the rope flies to the grapple point and not to the spot on the body the aim happened to hit
+                lastRayEnd = enemy.GrapplePoint;
                 return true;
             }
 
@@ -1976,6 +2538,20 @@ public class PlayerMovementInput : MonoBehaviour
         if (cameraTarget != null)
         {
             cameraTarget.rotation = Quaternion.Euler(pitch, yaw, 0f);
+        }
+    }
+
+
+// counts how long a wall has been within reach and it's the wall version of the grounded time
+    private void updateWallTouch(bool grounded)
+    {
+        if (!grounded && tryFindWall(movement.wallJump.checkDistance, out Vector3 touchNormal, out Vector3 touchPoint))
+        {
+            wallTouchTime += Time.deltaTime;
+        }
+        else
+        {
+            wallTouchTime = 0f;
         }
     }
 }

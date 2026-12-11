@@ -1,0 +1,50 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 145d26f9e41fc874fa44a7047a3d46b5, type: 3}
+  m_Name: BirdConfig_Bird
+  m_EditorClassIdentifier: Assembly-CSharp::BirdConfig
+  walkSpeed: 4
+  chaseSpeed: 7
+  turnSpeed: 240
+  pullTurnSpeed: 900
+  waypointReachDistance: 0.6
+  visionRange: 18
+  fieldOfView: 120
+  eyeHeight: 1.2
+  loseSightTime: 4
+  hearRange: 30
+  distractTime: 2.5
+  attackRange: 1.5
+  attackHitReach: 2.2
+  attackHitDelay: 0.3
+  attackDuration: 0.8
+  attackCooldown: 1.2
+  attackDamage: 10
+  corpseTime: 3
+  deathFadeDelay: 0.8
+  deathFadeTime: 1
+  speedDampTime: 0.1
+  flyTurnSpeed: 600
+  avoidDistance: 3
+  avoidRadius: 0.4
+  deathFallSpeed: 8
+  patrolAnimSpeed: 1.3
+  chaseAnimSpeed: 2
+  idleAnimSpeed: 0.6
+  attackStartDistance: 14
+  loopDuration: 1
+  loopSpeed: 10
+  glideSpeed: 14
+  glideMaxTime: 2.5
+  glideTurnSpeed: 60
+  glideHitRadius: 1.2
+  glidePoseTime: 0.2

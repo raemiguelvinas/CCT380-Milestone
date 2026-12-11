@@ -63,6 +63,11 @@ MonoBehaviour:
     wallClearance: 0.2
     wallCenterSmoothing: 10
     wallReleaseDelay: 0.35
+    enemyPullFovChange: -12
+    enemyPullDistanceMultiplier: 0.75
+    enemyPullSmoothing: 18
+    enemyHitFovKick: 5
+    enemyHitKickTime: 0.1
     returnSmoothing: 4
     wavejumpFovKick: 0
     kickHoldTime: 0
@@ -91,3 +96,12 @@ MonoBehaviour:
     onColor: {r: 1, g: 1, b: 1, a: 1}
     offColor: {r: 1, g: 1, b: 1, a: 0}
     fadeSpeed: 14
+  enemy:
+    pullTag: EnemyPull
+    towardsTag: EnemyTowards
+    pullSpeed: 30
+    killDistance: 2
+    pullTimeout: 2
+    bounceHeightMultiplier: 1
+    attackImpactTime: 0.05
+    attackBlendTime: 0.03

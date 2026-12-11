@@ -7,6 +7,9 @@ using UnityEngine;
 // swing slides the camera toward the middle and pulls back a little
 // end eases everything back to normal
 // there is also a short fov kick on a wavejump
+// pulling an enemy in lerps the camera quickly to a zoomed in look and holds it there until the enemy is hit
+// then a small quick fov kick lands as the enemy is hit and the zoom lets go
+// enemy pull start calls on enemy pull start and enemy killed calls on enemy killed
 // when a wall is on the camera's shoulder side the camera slides toward the middle
 // just far enough to stay clear of it because it collapses onto you against a wall
 // everything is smoothed so nothing snaps and all the numbers live in the grapple config asset
@@ -20,7 +23,7 @@ public class GrappleCamera : MonoBehaviour
     [SerializeField] private CinemachineCamera vcam;
     [SerializeField] private CinemachineThirdPersonFollow follow;
 
-    private enum Mode { Normal, Cast, Boost, Swing }
+    private enum Mode { Normal, Cast, Boost, Swing, EnemyPull }
     private Mode mode = Mode.Normal;
 
     private float baseFov;
@@ -34,6 +37,11 @@ public class GrappleCamera : MonoBehaviour
     private float kickAmount;
     private float kickTarget;
     private float kickTimer;
+    private float hitKickTimer; // real seconds left of the burst from hitting a pulled enemy
+
+    // enemy pull memory
+    private bool enemyPulling; // set when an enemy is grabbed so the grapple hit that follows zooms in and doesn't open the fov
+
 
     // wall centring memory
     private float wallHoldTimer; // counts down after a wall stops pushing the camera in
@@ -76,7 +84,16 @@ public class GrappleCamera : MonoBehaviour
 
     public void onBoost()
     {
-        mode = Mode.Boost;
+        // grabbing an enemy raises the same grapple hit event as a normal grapple
+        // so the enemy pull start that came just before decides which look it gets
+        if (enemyPulling)
+        {
+            mode = Mode.EnemyPull;
+        }
+        else
+        {
+            mode = Mode.Boost;
+        }
     }
 
     public void onSwing()
@@ -87,6 +104,7 @@ public class GrappleCamera : MonoBehaviour
     public void onEnd()
     {
         mode = Mode.Normal;
+        enemyPulling = false;
     }
 
     public void kick()
@@ -97,14 +115,22 @@ public class GrappleCamera : MonoBehaviour
 
     private void LateUpdate()
     {
-        float dt = Time.deltaTime;
+        // real time so the camera keeps moving while a hit stop has the game frozen
+        float dt = Time.unscaledDeltaTime;
 
         float targetDistance = 1f;
         float targetFov = 0f;
         float speed = config.camera.returnSmoothing;
         float targetSide = baseSide;
 
-        switch (mode)
+        // the pull zoom is held under the hit burst so the zoom letting go doesn't hide it
+        Mode look = mode;
+        if (hitKickTimer > 0f && mode == Mode.Normal)
+        {
+            look = Mode.EnemyPull;
+        }
+
+        switch (look)
         {
             case Mode.Cast:
                 targetDistance = config.camera.castDistanceMultiplier;
@@ -116,6 +142,14 @@ public class GrappleCamera : MonoBehaviour
                 targetFov = config.camera.boostFovChange;
                 speed = config.camera.boostSmoothing;
                 break;
+            case Mode.EnemyPull:
+            {
+                // a fixed zoomed in look that the camera lerps to quickly and holds until the enemy is hit
+                targetDistance = config.camera.enemyPullDistanceMultiplier;
+                targetFov = config.camera.enemyPullFovChange;
+                speed = config.camera.enemyPullSmoothing;
+                break;
+            }
             case Mode.Swing:
                 targetDistance = config.camera.swingDistanceMultiplier;
                 targetSide = config.camera.swingCameraSide;
@@ -180,7 +214,7 @@ public class GrappleCamera : MonoBehaviour
 
         // apply
         var lens = vcam.Lens;
-        lens.FieldOfView = baseFov + fovChange + kickAmount;
+        lens.FieldOfView = baseFov + fovChange + kickAmount + stepHitKick(dt);
         vcam.Lens = lens;
 
         if (follow != null)
@@ -189,6 +223,21 @@ public class GrappleCamera : MonoBehaviour
             follow.CameraSide = cameraSide;
         }
     }
+
+    // full size on the first frame then it drops away fast
+    // the share of time left goes from 1 down to 0 and multiplying it by itself makes the drop steep at the start
+    private float stepHitKick(float dt)
+    {
+        if (hitKickTimer <= 0f)
+        {
+            return 0f;
+        }
+
+        float left = hitKickTimer / Mathf.Max(config.camera.enemyHitKickTime, 0.01f);
+        hitKickTimer -= dt;
+        return config.camera.enemyHitFovKick * left * left;
+    }
+
 
     // the shoulder offset puts the camera beside you
     // with a wall on that side the camera gets pushed in until it's nearly on top of you
@@ -283,6 +332,23 @@ public class GrappleCamera : MonoBehaviour
         {
             follow.CameraDistance = baseDistance;
             follow.CameraSide = baseSide;
+        }
+    }
+
+
+    public void onEnemyPullStart()
+    {
+        enemyPulling = true;
+    }
+
+
+
+    // the kick only plays for an enemy that was pulled in and not for a boost kill
+    public void onEnemyKilled()
+    {
+        if (mode == Mode.EnemyPull)
+        {
+            hitKickTimer = config.camera.enemyHitKickTime;
         }
     }
 }

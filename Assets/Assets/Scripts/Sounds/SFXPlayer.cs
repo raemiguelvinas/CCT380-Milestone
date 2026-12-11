@@ -4,7 +4,7 @@ public class SFXPlayer : MonoBehaviour
 {
     public AudioSource audioSource;
 
-    // the pitch is randomised a little on every play so repeats don't sound identical
+    // the pitch is randomised a little
     public SoundConfig config;
 
     public AudioClip dash;
@@ -15,7 +15,7 @@ public class SFXPlayer : MonoBehaviour
     {
         if (config == null)
         {
-            Debug.LogError($"{name}: No SoundConfig assigned. Using defaults.", this);
+            Debug.LogError($"{name}: don't see a SoundConfig assigned... using defaults.", this);
             config = ScriptableObject.CreateInstance<SoundConfig>();
         }
     }

@@ -1,7 +1,7 @@
 using UnityEngine;
 
 // all the tuning numbers for the grapple and momentum mechanic as an asset
-// this also holds the grapple camera and rope and boost trail and boost meter settings in their own sections
+// this also holds the grapple camera and rope and boost trail and boost meter and enemy grapple settings in their own sections
 // create one from the asset create menu under grapple then drag it into the player's grapple slot
 // make several like default or heavy or floaty and swap them to change the feel without touching code
 [CreateAssetMenu(menuName = "Grapple/Grapple Config", fileName = "NewGrappleConfig")]
@@ -91,6 +91,9 @@ public class GrappleConfig : ScriptableObject
 
     [Header("Boost Meter")]
     public BoostMeterSettings boostMeter = new BoostMeterSettings();
+
+    [Header("Enemy Grapple")]
+    public EnemyGrappleSettings enemy = new EnemyGrappleSettings();
 }
 
 // how the camera reacts to the grapple and to wavejumps
@@ -129,7 +132,20 @@ public class GrappleCameraSettings
     [Tooltip("After a wall stops pushing the camera in it waits this long before easing back out (stops weird camera jerking issues)")]
     public float wallReleaseDelay = 0.35f;
 
-    [Header("Return to normal")]
+    [Header("Enemy pull (zoom in then kick)")]
+    [Tooltip("Added to the FOV while an enemy is being pulled in. Negative is tighter. The camera lerps to this quickly and holds it until the enemy is hit.")]
+    public float enemyPullFovChange = -12f;
+    [Tooltip("Camera distance multiplier while an enemy is being pulled in. Below 1 is closer.")]
+    public float enemyPullDistanceMultiplier = 0.55f;
+    [Tooltip("How quickly the camera lerps to the zoomed in look. Higher is quicker.")]
+    public float enemyPullSmoothing = 18f;
+    [Tooltip("Extra FOV that bursts out the instant the pulled enemy reaches you.")]
+    public float enemyHitFovKick = 15f;
+    [Tooltip("Real seconds the hit burst takes to fade. It keeps playing through the hitstop.")]
+    public float enemyHitKickTime = 0.18f;
+
+    
+[Header("Return to normal")]
     public float returnSmoothing = 4f;
 
     [Header("Wavejump kick")]
@@ -201,4 +217,28 @@ public class BoostMeterSettings
     public Color offColor = new Color(1f, 1f, 1f, 0.25f);
     [Tooltip("How fast it fades between on and off. Higher = snappier. 0 = instant.")]
     public float fadeSpeed = 14f;
+}
+
+// grappling enemies with two tags
+// enemy pull tag drags the enemy to you and takes it out when it arrives
+// enemy towards tag boosts you at the enemy and takes it out and you bounce off
+[System.Serializable]
+public class EnemyGrappleSettings
+{
+    [Tooltip("Put this tag on an enemy to pull it to you.")]
+    public string pullTag = "EnemyPull";
+    [Tooltip("Put this tag on an enemy to boost yourself at it.")]
+    public string towardsTag = "EnemyTowards";
+    [Tooltip("How fast a pulled enemy is dragged to you.")]
+    public float pullSpeed = 30f;
+    [Tooltip("How close an enemy has to get to you or you to it for the takedown.")]
+    public float killDistance = 2f;
+    [Tooltip("Seconds before a pull gives up and lets the enemy go.")]
+    public float pullTimeout = 2f;
+    [Tooltip("How high the bounce after a boost takedown is compared to a wavejump. 1 is the same.")]
+    public float bounceHeightMultiplier = 1f;
+    [Tooltip("Seconds from the start of the pull attack animation to the moment the blow connects. The animation starts this long before the enemy arrives. Raise it if the blow looks late, lower it if it looks early.")]
+    public float attackImpactTime = 0.1f;
+    [Tooltip("Seconds to blend into the pull attack animation.")]
+    public float attackBlendTime = 0.03f;
 }

@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::PrefabSpawnConfig
   prefab: {fileID: 3197053695042670447, guid: 83094a3f955d3f947b462f4f421fc37d, type: 3}
   useSpawnPointRotation: 0
-  destroyAfter: 0
+  destroyAfter: 2
   delaySpawn: 0
   alignAxis: 0
   surfaceOffset: 0.02

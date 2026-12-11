@@ -12,6 +12,10 @@ using UnityEngine;
 // as you get pulled along it and then it reels away
 // the pull timing is not affected by the rope because it comes from the grapple
 // miss means the tip lands and holds for a moment then retracts into the hand
+// pulling an enemy in is different because the enemy is what moves
+// the rope stays on the hand and the tip follows the enemy the whole way in
+// then it retracts into the hand when the pull ends
+// enemy pull start calls on enemy pull start and grapple ended calls on end
 //
 // all the numbers live in the grapple config asset
 public class GrappleRope : MonoBehaviour
@@ -23,13 +27,15 @@ public class GrappleRope : MonoBehaviour
     [Tooltip("Raised with the landing point and the surface normal when the tip hits a surface. Wire a PointNormalGameEventListener -> PrefabSpawner.spawnAtSurface to spawn a particle there.")]
     [SerializeField] private PointNormalGameEvent onLanded;
 
-    private enum State { Idle, Extending, Hit, Miss }
+    private enum State { Idle, Extending, Hit, Miss, EnemyPull }
     private State state = State.Idle;
     private Vector3 target; // where the tip is flying to
     private Vector3 landNormal; // the surface normal there
     private Vector3 tip; // where the tip is right now
     private Vector3 anchor; // where the rope stays attached once you're being pulled
     private bool arrived; // has the tip reached the target
+    private bool enemyPullQueued; // set just before the hit so the hit knows it is an enemy pull
+
     private float sinceArrival; // seconds since it did
     private float waveAngle; // which way the wave swings as an angle around the rope and random per cast
     private Vector3[] positions;
@@ -66,6 +72,7 @@ public class GrappleRope : MonoBehaviour
         tip = getHandPosition();
         arrived = false;
         sinceArrival = 0f;
+        enemyPullQueued = false;
 
         // a random angle around the full circle in radians
         waveAngle = Random.value * Mathf.PI * 2f;
@@ -77,6 +84,14 @@ public class GrappleRope : MonoBehaviour
     {
         if (state == State.Idle)
         {
+            return;
+        }
+
+        // an enemy pull keeps the rope on the hand and on the enemy so it doesn't let go
+        if (enemyPullQueued)
+        {
+            enemyPullQueued = false;
+            state = State.EnemyPull;
             return;
         }
 
@@ -105,6 +120,14 @@ public class GrappleRope : MonoBehaviour
         float dt = Time.deltaTime;
         Vector3 handPos = getHandPosition();
 
+        // while an enemy is dragged in the tip stays on the enemy
+        if (state == State.EnemyPull)
+        {
+            target = player.PulledEnemyPoint;
+            tip = target;
+            arrived = true;
+        }
+
         // the tip flies at a constant speed and this keeps going even if the pull starts before it lands
         if (!arrived)
         {
@@ -131,6 +154,12 @@ public class GrappleRope : MonoBehaviour
         if (arrived)
         {
             wave = 1f - smooth(sinceArrival, config.rope.straightenTime);
+        }
+
+        // the rope is pulled tight between the hand and the enemy so it has no wave
+        if (state == State.EnemyPull)
+        {
+            wave = 0f;
         }
 
         float widthScale = 1f;
@@ -281,5 +310,25 @@ public class GrappleRope : MonoBehaviour
         {
             stop();
         }
+    }
+
+
+    // raised just before the grapple hit when the thing grabbed is an enemy
+    public void onEnemyPullStart()
+    {
+        enemyPullQueued = true;
+    }
+
+    // the pull is over whether the enemy arrived or got let go
+    // so the rope retracts into the hand the way a miss does and skips the hold
+    public void onEnd()
+    {
+        if (state != State.EnemyPull)
+        {
+            return;
+        }
+
+        state = State.Miss;
+        sinceArrival = config.rope.missHoldTime + 0.001f;
     }
 }

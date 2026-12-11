@@ -123,14 +123,17 @@ public class WallJumpSettings
     public bool allowDuringPull = true;
     [Tooltip("How long after a pull leaves you moving upward that a wall jump can still carry that speed.")]
     public float bounceWindow = 1f;
-    [Range(0f, 1.5f), Tooltip("Fraction of your upward speed added on top of the normal wall jump kick. It only counts if the amount added is above the grapple's minWavejumpSpeed, like a wavejump; then it plays the wall bounce effects (OnWallBounce).")]
+    [Range(0f, 1.5f), Tooltip("Fraction of your upward speed added on top of the normal wall jump kick, from a grapple boost that left you moving upward. Fatigue scales it and none is added once the jump has no lift. The wall bounce effects (OnWallBounce) have their own rule that matches a normal wavejump: see the grapple config's minWavejumpSpeed and wavejumpWindow.")]
     public float bounceCarry = 0.4f;
 
     [Header("Fatigue")]
-    [Tooltip("A wall jump this soon after the last one is lower; it recovers fully over this many seconds. Landing clears it.")]
+    [Tooltip("How many seconds fatigue takes to wear off completely after a wall jump. Landing clears it.")]
     public float fatigueTime = 0.5f;
-    [Range(0f, 1f), Tooltip("Jump height multiplier right after a wall jump (recovers up to 1 over the fatigue time). Only height is reduced, not the push.")]
-    public float fatigueMultiplier = 0.4f;
+    [Range(0f, 1f), Tooltip("Every wall jump in a row multiplies the next jump's height by this so they get lower and lower. At 0.7 the heights go 100%, 70%, 49%, 34% and so on. It wears off over the fatigue time. Only height is reduced, not the push.")]
+    public float fatigueMultiplier = 0.7f;
+    [Range(0f, 1f), Tooltip("Once fatigue has dropped the height multiplier down to this, a wall jump gives no upward kick at all and your fall speed isn't reset either, so you just get the push off the wall. Between this and 1 the jump height fades down toward nothing the more tired you are.")]
+    public float noLiftBelow = 0.2f;
+
 }
 
 // dust puffs while running
@@ -142,6 +145,8 @@ public class RunDustSettings
     public float moveThreshold = 4f;
     [Tooltip("Seconds between puffs.")]
     public float interval = 0.15f;
+    [Tooltip("Seconds before each puff is deleted. It only needs to be as long as the dust lasts or they pile up in the hierarchy.")]
+    public float destroyAfter = 1.5f;
 }
 
 // when the speed trails switch on and how strong they get

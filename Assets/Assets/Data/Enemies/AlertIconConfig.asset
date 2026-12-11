@@ -1,0 +1,32 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 33a18997ef4cd9143b870c0e01c72cbe, type: 3}
+  m_Name: AlertIconConfig
+  m_EditorClassIdentifier: Assembly-CSharp::AlertIconConfig
+  spottedSprite: {fileID: 21300000, guid: 063a76cb302aba24f8f08c2dfcd6fb1f, type: 3}
+  searchingSprite: {fileID: 21300000, guid: 25c1b09ccfde7dd4490bdecf419f4a2f, type: 3}
+  spottedColor: {r: 1, g: 0.15, b: 0.15, a: 1}
+  searchingColor: {r: 1, g: 0.85, b: 0.2, a: 1}
+  spottedSize: 110
+  searchingSize: 100
+  heightOffset: 0.6
+  canvasSortOrder: -20
+  spottedStartScale: 0.05
+  spottedPopTime: 0.3
+  spottedOvershoot: 3
+  spottedHoldTime: 1.2
+  searchDelay: 0.8
+  searchAppearTime: 0.5
+  searchStartScale: 0.5
+  searchRotateTime: 1.1
+  searchStartAngle: 120
+  hideTime: 0.2

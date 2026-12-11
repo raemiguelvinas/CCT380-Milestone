@@ -1,43 +1,27 @@
-using System.Collections;
-using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
+// a plain slider that shows the player's health as a share of the max
+// it reads the health every frame so it is always right whatever order the damage and the events come in
 public class HealthDisplay : MonoBehaviour
 {
     public GameEventSO health;
-    public TMP_Text label;
+    public Slider bar;
 
-    private void Start()
+    private void Update()
     {
-        label.color = Color.white;
+        refresh();
     }
 
+    // the hit event still calls this but the bar is also kept right every frame
     public void refresh()
     {
-        label.text = "Health: " + health.currentHealth;
-        StopAllCoroutines();
-        StartCoroutine(flashColor());
-    }
-
-    private IEnumerator flashColor()
-    {
-        label.color = Color.red;
-        float duration = 0.3f;
-        float elapsed = 0f;
-
-        while (elapsed < duration)
+        if (health == null || bar == null)
         {
-            elapsed += Time.deltaTime;
-
-            // progress from 0 to 1 is the time passed divided by the total time
-            float t = elapsed / duration;
-
-            label.color = Color.Lerp(Color.red, Color.white, t);
-
-            // wait for the next frame
-            yield return null;
+            return;
         }
 
-        label.color = Color.white;
+        // the slider goes from 0 to 1 so the share of health left is the current health divided by the max
+        bar.value = health.currentHealth / Mathf.Max(health.maxHealth, 0.0001f);
     }
 }

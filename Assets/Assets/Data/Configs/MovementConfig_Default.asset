@@ -61,11 +61,12 @@ MonoBehaviour:
     bounceWindow: 1
     bounceCarry: 0.4
     fatigueTime: 1
-    fatigueMultiplier: 0.025
+    fatigueMultiplier: 0.3
   runDust:
     dustPrefab: {fileID: 3197053695042670447, guid: 8152c7cb47d15a949b1f4e935023f24b, type: 3}
     moveThreshold: 4
     interval: 0.15
+    destroyAfter: 1.5
   speedTrails:
     activateSpeed: 20
     deactivateSpeed: 18

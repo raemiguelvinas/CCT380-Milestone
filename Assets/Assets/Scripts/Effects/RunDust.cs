@@ -41,7 +41,13 @@ public class RunDust : MonoBehaviour
 
         if (source.isGrounded && flatSpeed > config.runDust.moveThreshold && timer <= 0f)
         {
-            Instantiate(config.runDust.dustPrefab, feet.position, config.runDust.dustPrefab.transform.rotation);
+            var puff = Instantiate(config.runDust.dustPrefab, feet.position, config.runDust.dustPrefab.transform.rotation);
+
+            // delete the puff once it's done or they pile up in the hierarchy forever
+            if (config.runDust.destroyAfter > 0f)
+            {
+                Destroy(puff, config.runDust.destroyAfter);
+            }
             timer = config.runDust.interval;
         }
     }

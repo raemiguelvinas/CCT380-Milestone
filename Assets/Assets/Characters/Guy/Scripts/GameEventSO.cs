@@ -10,6 +10,12 @@ public class GameEventSO : ScriptableObject
     {
         currentHealth = maxHealth;
     }
+    // refills the health because the asset keeps its value when a scene reloads
+    public void reset()
+    {
+        currentHealth = maxHealth;
+    }
+
     public void subtract(float dmg)
     {
         currentHealth -= dmg;

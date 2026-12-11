@@ -1,45 +1,45 @@
 using UnityEngine;
 
 // plays a sound when an event asset fires
-// put it on an object and drop in the event and the clip
+// put it on an object and drop in the event and the clip and a sound config
 // works with every event type so game event or bool or float or vector3 or point normal
-// any value the event carries is ignored
-// it uses play one shot so repeats overlap instead of cutting each other off
-// the pitch is randomised each time using the sound config asset
-// volume and 2d or 3d sound come from the audio source on the same object
-[RequireComponent(typeof(AudioSource))]
+// events that carry a position make the sound play from there and the sound config says how much it comes from the world
+// the other events carry no position so those sounds play flat from this object
+// every sound goes through the sfx pool so overlapping repeats don't cut each other off or change each other's pitch
+// volume and pitch and the world settings all come from the sound config
 public class GameEventSound : MonoBehaviour
 {
     [Tooltip("Any event asset: Game Event, Bool, Float, Vector3 or Point Normal")]
     [SerializeField] private ScriptableObject gameEvent;
     [SerializeField] private AudioClip clip;
     [SerializeField] private SoundConfig config;
-
-    private AudioSource source;
+    [Tooltip("Turn this on for a Vector3 event that carries a world position. Point Normal events always carry a position (duh)")]
+    [SerializeField] private bool vectorIsPosition;
 
     private void Awake()
     {
-        source = GetComponent<AudioSource>();
-        source.playOnAwake = false;
-
         if (config == null)
         {
-            Debug.LogError($"{name}: No SoundConfig assigned. Using defaults", this);
+            Debug.LogError($"{name}: No SoundConfig assigned. Using defaults instead", this);
             config = ScriptableObject.CreateInstance<SoundConfig>();
         }
 
         if (gameEvent == null)
         {
-            Debug.LogWarning($"{name}: GameEventSound has no event assigned", this);
+            Debug.LogWarning($"{name}: GameEventSound has no event assigned...", this);
         }
         else if (!isSupported(gameEvent))
         {
-            Debug.LogError($"{name}: GameEventSound can't use '{gameEvent.name}', it isn't an event asset", this);
+            Debug.LogError($"{name}: GameEventSound can't use '{gameEvent.name}', it isn't an event asset dude", this);
+        }
+        else if (!carriesPosition() && config.spatialBlend > 0f)
+        {
+            Debug.LogWarning($"{name}: '{gameEvent.name}' has no position so this world sound will play from this object's spot.", this);
         }
 
         if (clip == null)
         {
-            Debug.LogWarning($"{name}: GameEventSound has no clip assigned", this);
+            Debug.LogWarning($"{name}: GameEventSound doesn't have a clip...", this);
         }
     }
 
@@ -103,16 +103,16 @@ public class GameEventSound : MonoBehaviour
             || asset is Vector3GameEvent || asset is PointNormalGameEvent;
     }
 
+    private bool carriesPosition()
+    {
+        return gameEvent is PointNormalGameEvent || (gameEvent is Vector3GameEvent && vectorIsPosition);
+    }
+
     // one play overload per event type
-    // value is ignored because we only care that it fired
+    // events without a position play from this object
     private void play()
     {
-        if (clip != null)
-        {
-            // pitch lives on the audio source so a random one is picked right before each play
-            source.pitch = config.randomPitch();
-            source.PlayOneShot(clip);
-        }
+        playAt(transform.position);
     }
 
     private void play(bool value)
@@ -127,11 +127,23 @@ public class GameEventSound : MonoBehaviour
 
     private void play(Vector3 value)
     {
-        play();
+        if (vectorIsPosition)
+        {
+            playAt(value);
+        }
+        else
+        {
+            play();
+        }
     }
 
     private void play(Vector3 point, Vector3 normal)
     {
-        play();
+        playAt(point);
+    }
+
+    private void playAt(Vector3 position)
+    {
+        SfxPool.play(clip, position, config);
     }
 }
