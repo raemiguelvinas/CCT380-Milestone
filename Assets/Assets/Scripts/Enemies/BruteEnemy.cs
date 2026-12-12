@@ -42,6 +42,14 @@ public class BruteEnemy : GroundEnemy
         chargeCooldownTimer -= dt;
     }
 
+    // the charge is its attack so it waits too
+    protected override void delayAttacks(float seconds)
+    {
+        base.delayAttacks(seconds);
+        chargeCooldownTimer = Mathf.Max(chargeCooldownTimer, seconds);
+    }
+
+
     protected override void updateChase()
     {
         if (seesPlayer && chargeCooldownTimer <= 0f && distanceToPlayer() <= config.chargeTriggerRange)

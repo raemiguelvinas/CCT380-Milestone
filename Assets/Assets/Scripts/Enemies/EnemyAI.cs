@@ -75,6 +75,14 @@ public abstract class EnemyAI : MonoBehaviour
     private Vector3 lastPosition;
     private readonly HashSet<string> animatorParams = new HashSet<string>();
     private readonly RaycastHit[] sightHits = new RaycastHit[16];
+    private bool turningToOpen; // turning toward open space after finding itself facing a wall
+    private Vector3 openDirection;
+    private float blockedCheckTimer;
+    private bool sightWasCloseOnly; // the last sighting came from the close range sense and not from the vision cone
+
+    private const int blockedViewRays = 5;
+    private const float blockedCheckInterval = 0.25f;
+    private static readonly float[] turnAngles = { 180f, 135f, -135f, 90f, -90f, 45f, -45f }; // straight behind comes first so a tie means turning around
 
     public bool IsDead
     {
@@ -185,6 +193,14 @@ public abstract class EnemyAI : MonoBehaviour
     protected virtual void tickTimers(float dt)
     {
     }
+
+    // holds off attacks for a moment and the types with their own attack timers add to this
+    // the larger of the two waits is kept so a longer cooldown that is already running isn't cut short
+    protected virtual void delayAttacks(float seconds)
+    {
+        attackCooldownTimer = Mathf.Max(attackCooldownTimer, seconds);
+    }
+
 
     protected virtual bool usesMelee()
     {
@@ -339,9 +355,16 @@ public abstract class EnemyAI : MonoBehaviour
             return;
         }
 
+        bool couldSee = seesPlayer;
         seesPlayer = canSeePlayer();
         if (seesPlayer)
         {
+            // noticed from the close range sense alone so it gets a short wait before it can attack
+            if (!couldSee && sightWasCloseOnly && cfg.closeSenseAttackDelay > 0f)
+            {
+                delayAttacks(cfg.closeSenseAttackDelay);
+            }
+
             timeSinceSeen = 0f;
             lastKnownPosition = getTargetPoint();
         }
@@ -367,8 +390,14 @@ public abstract class EnemyAI : MonoBehaviour
         // check 2 is the angle
         // the angle between where it faces and the direction to the player is in degrees
         // the field of view is the full width so the player can be half of it to either side
+        // a player this close is noticed from any side so the enemy can't be walked up behind
+        // the view still has to be clear below so it can't notice through a wall
+        bool veryClose = distanceToPlayer() <= cfg.closeSenseRange;
+
         float angle = Vector3.Angle(transform.forward, direction);
-        if (angle > cfg.fieldOfView / 2f)
+        sightWasCloseOnly = veryClose && angle > cfg.fieldOfView / 2f;
+
+        if (!veryClose && angle > cfg.fieldOfView / 2f)
         {
             return false;
         }
@@ -414,6 +443,7 @@ public abstract class EnemyAI : MonoBehaviour
         if (waypoints == null || waypoints.Length == 0)
         {
             stopMoving();
+            turnAwayFromWall();
             return;
         }
 
@@ -426,6 +456,135 @@ public abstract class EnemyAI : MonoBehaviour
             waypointIndex = (waypointIndex + 1) % waypoints.Length;
         }
     }
+
+    // an enemy with no path stands where it lost the player and can end up staring at a wall
+    // when a wall blocks most of its view from close up it turns toward the most open direction
+    private void turnAwayFromWall()
+    {
+        if (cfg.blockedViewDistance <= 0f)
+        {
+            return;
+        }
+
+        // a turn that has started carries on until it faces the open way
+        if (turningToOpen)
+        {
+            turnToward(transform.position + openDirection, cfg.turnSpeed);
+            if (Vector3.Angle(flatForward(), openDirection) < 5f)
+            {
+                turningToOpen = false;
+            }
+            return;
+        }
+
+        // looking a few times a second is plenty
+        blockedCheckTimer -= Time.deltaTime;
+        if (blockedCheckTimer > 0f)
+        {
+            return;
+        }
+        blockedCheckTimer = blockedCheckInterval;
+
+        if (viewMostlyBlocked() && findOpenDirection(out openDirection))
+        {
+            turningToOpen = true;
+        }
+    }
+
+    // sends a few rays evenly across the vision cone and counts how many hit a wall close by
+    private bool viewMostlyBlocked()
+    {
+        Vector3 eye = transform.position + Vector3.up * cfg.eyeHeight;
+        Vector3 forward = flatForward();
+        int blocked = 0;
+        bool centerBlocked = false;
+        for (int i = 0; i < blockedViewRays; i++)
+        {
+            // the share goes from 0 at the first ray to 1 at the last and the angle slides from one edge of the cone to the other
+            // turning forward around the up axis by that angle swings it that far to the left or right
+            float share = i / (float)(blockedViewRays - 1);
+            float angle = Mathf.Lerp(-cfg.fieldOfView / 2f, cfg.fieldOfView / 2f, share);
+            Vector3 direction = Quaternion.AngleAxis(angle, Vector3.up) * forward;
+            if (freeDistance(eye, direction, cfg.blockedViewDistance) < cfg.blockedViewDistance)
+            {
+                blocked++;
+
+                // with an odd number of rays the one in the middle looks straight ahead
+                if (i == blockedViewRays / 2)
+                {
+                    centerBlocked = true;
+                }
+            }
+        }
+
+        // the share of rays that has to be blocked turned into a count and it is at least one
+        int needed = Mathf.Max(1, Mathf.RoundToInt(blockedViewRays * cfg.blockedViewShare));
+
+        // the wall has to be straight ahead as well or a narrow corridor with open space in front would count
+        return centerBlocked && blocked >= needed;
+    }
+
+    // looks all the way round for the most open direction and only counts one that is clearer than the wall it faces
+    private bool findOpenDirection(out Vector3 result)
+    {
+        Vector3 eye = transform.position + Vector3.up * cfg.eyeHeight;
+        Vector3 forward = flatForward();
+        float best = cfg.blockedViewDistance;
+        bool found = false;
+        result = forward;
+        for (int i = 0; i < turnAngles.Length; i++)
+        {
+            Vector3 direction = Quaternion.AngleAxis(turnAngles[i], Vector3.up) * forward;
+            float free = freeDistance(eye, direction, cfg.visionRange);
+            if (free > best)
+            {
+                best = free;
+                result = direction;
+                found = true;
+            }
+        }
+        return found;
+    }
+
+    // how far it can look in a direction before something solid is in the way and the max if nothing is
+    // the player and other enemies are not walls
+    private float freeDistance(Vector3 from, Vector3 direction, float maxDistance)
+    {
+        int count = Physics.RaycastNonAlloc(from, direction, sightHits, maxDistance, ~0, QueryTriggerInteraction.Ignore);
+        float nearest = maxDistance;
+        for (int i = 0; i < count; i++)
+        {
+            Transform hitTransform = sightHits[i].transform;
+            if (hitTransform.IsChildOf(transform) || hitTransform.GetComponentInParent<EnemyAI>() != null)
+            {
+                continue;
+            }
+
+            if (player != null && hitTransform.IsChildOf(player))
+            {
+                continue;
+            }
+
+            if (sightHits[i].distance < nearest)
+            {
+                nearest = sightHits[i].distance;
+            }
+        }
+        return nearest;
+    }
+
+    // the way it faces with the height taken out
+    private Vector3 flatForward()
+    {
+        Vector3 forward = transform.forward;
+        forward.y = 0f;
+        if (forward.sqrMagnitude < 0.0001f)
+        {
+            return Vector3.forward;
+        }
+        return forward.normalized;
+    }
+
 
     // chasing is the same for every type until it is close enough and then the type decides what the attack is
     protected virtual void updateChase()
@@ -575,6 +734,9 @@ public abstract class EnemyAI : MonoBehaviour
 
         State old = state;
         state = newState;
+
+        // a turn toward open space only belongs to the patrol it started in
+        turningToOpen = false;
 
         // the distracted animation plays for exactly as long as it's in the distracted state
         if (old == State.Distracted)

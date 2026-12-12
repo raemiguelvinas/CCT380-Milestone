@@ -20,6 +20,9 @@ MonoBehaviour:
   visionRange: 40
   fieldOfView: 110
   eyeHeight: 1.2
+  closeSenseRange: 1.5
+  blockedViewDistance: 2
+  blockedViewShare: 0.8
   loseSightTime: 4
   hearRange: 30
   distractTime: 2.5

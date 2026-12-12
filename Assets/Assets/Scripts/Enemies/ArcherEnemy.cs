@@ -67,6 +67,14 @@ public class ArcherEnemy : GroundEnemy
         updateAimMoveParams(dt);
     }
 
+    // the shot waits as well as the melee swing
+    protected override void delayAttacks(float seconds)
+    {
+        base.delayAttacks(seconds);
+        shotCooldownTimer = Mathf.Max(shotCooldownTimer, seconds);
+    }
+
+
     // feeds the four direction blend while it walks and aims
     // the agent's velocity is in world space so it's turned into the archer's own left and right and forward
     // dividing by the aim walk speed makes full speed in any direction a length of 1

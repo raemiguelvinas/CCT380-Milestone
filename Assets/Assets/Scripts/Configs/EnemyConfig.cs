@@ -27,6 +27,17 @@ public class EnemyConfig : ScriptableObject
     [Tooltip("Height of the eyes above the pivot.")]
     public float eyeHeight = 1.2f;
 
+    [Header("Close Awareness")]
+    [Tooltip("The player is noticed from any side, even from behind, when this close and in clear view. Keep it under the grapple kill distance or an unaware brute notices you before the boost can take it out. 0 turns it off.")]
+    public float closeSenseRange = 1.5f;
+    [Tooltip("Seconds an enemy can't attack after it first notices the player from the close range sense, so there is a short moment to react. It doesn't apply when the player was seen in the vision cone. 0 turns it off.")]
+    public float closeSenseAttackDelay = 0.4f;
+
+    [Tooltip("An enemy standing still with no path turns toward open space when a wall straight ahead is this close and blocks most of its view. It is measured along rays spread across the vision cone so a wall about half this far away blocks all of them. 0 turns it off.")]
+    public float blockedViewDistance = 2f;
+    [Tooltip("How much of the vision cone has to be blocked by the wall before it turns. 0.8 means four rays in five.")]
+    [Range(0.1f, 1f)] public float blockedViewShare = 0.8f;
+
     [Header("Losing the Player")]
     [Tooltip("Seconds out of sight before it gives up and goes back to its path.")]
     public float loseSightTime = 4f;
