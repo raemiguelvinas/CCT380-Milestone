@@ -1,5 +1,5 @@
 
-# CCT380: Ascend, Avoid, Assasinate
+# CCT380: Ascend, Avoid, Assassinate
 
 Use your movement and your trusty grappling hook to maneuver quickly thorugh dangerous areas, all while taking out anyone that stands in your way. Can you make it through without getting overpowered by enemies? 
 
